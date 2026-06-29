@@ -8,6 +8,7 @@ import panicDialog, { actions as panicDialogActions } from './panic-dialog-featu
 import convertDialog from './convert-dialog-feature';
 import dumpDialog from './dump-dialog-feature';
 import recordDialog from './record-dialog-feature';
+import divideDialog from './divide-dialog-feature';
 import songRecognitionDialog from './song-recognition-dialog-feature';
 import songRecognitionProgressDialog from './song-recognition-progress-dialog-feature';
 import appState, { actions as appActions, buildInitialState as buildInitialAppState } from './app-feature';
@@ -45,6 +46,7 @@ const reducer = combineReducers({
     convertDialog,
     dumpDialog,
     recordDialog,
+    divideDialog,
     songRecognitionDialog,
     songRecognitionProgressDialog,
     factory,

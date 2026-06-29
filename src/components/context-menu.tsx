@@ -6,12 +6,13 @@ import { actions } from '../redux/context-menu-feature';
 import { useDeviceCapabilities, useShallowEqualSelector } from '../frontend-utils';
 import { makeStyles } from 'tss-react/mui';
 import { Box, Button, ButtonProps } from '@mui/material';
-import { Delete, Edit, PlayArrow } from '@mui/icons-material';
+import { Delete, Edit, PlayArrow, CallSplit } from '@mui/icons-material';
 
 interface ContextMenuProps {
     onTogglePlayPause: (event: React.MouseEvent, trackIdx: number) => void;
     onRename: (event: React.MouseEvent, trackIdx: number) => void;
     onDelete: (event: React.MouseEvent, trackIdx: number) => void;
+    onDivide: (event: React.MouseEvent, trackIdx: number) => void;
 }
 
 interface ContextButtonProps extends ButtonProps {
@@ -82,7 +83,7 @@ const ContextButton = ({ icon, children, ...otherProps }: ContextButtonProps) =>
     );
 };
 
-export const ContextMenu = ({ onTogglePlayPause, onRename, onDelete }: ContextMenuProps) => {
+export const ContextMenu = ({ onTogglePlayPause, onRename, onDelete, onDivide }: ContextMenuProps) => {
     const dispatch = useDispatch();
 
     const { classes } = useStyles();
@@ -91,7 +92,7 @@ export const ContextMenu = ({ onTogglePlayPause, onRename, onDelete }: ContextMe
     const isVisible = useShallowEqualSelector((state) => state.contextMenu.visible);
     const contextTrack = useShallowEqualSelector((state) => state.contextMenu.track);
 
-    const { metadataEdit: isEditCapable } = useDeviceCapabilities();
+    const { metadataEdit: isEditCapable, factoryMode: isFactoryCapable } = useDeviceCapabilities();
 
     const handlePlayTrack = useCallback(
         (e: React.MouseEvent) => {
@@ -116,6 +117,15 @@ export const ContextMenu = ({ onTogglePlayPause, onRename, onDelete }: ContextMe
             dispatch(actions.closeContextMenu(null));
         },
         [contextTrack?.index, dispatch, onDelete]
+    );
+
+    const handleDivideTrack = useCallback(
+        (e: React.MouseEvent) => {
+            e?.preventDefault();
+            contextTrack?.index !== undefined && onDivide(e, contextTrack.index);
+            dispatch(actions.closeContextMenu(null));
+        },
+        [contextTrack?.index, dispatch, onDivide]
     );
 
     const handleClose = (e: React.MouseEvent<HTMLDivElement, MouseEvent>) => {
@@ -153,6 +163,13 @@ export const ContextMenu = ({ onTogglePlayPause, onRename, onDelete }: ContextMe
                     </ContextButton>
                     <ContextButton icon={<Delete sx={{ height: '16px' }} />} disabled={!isEditCapable} onClick={handleDeleteTrack}>
                         Delete
+                    </ContextButton>
+                    <ContextButton
+                        icon={<CallSplit sx={{ height: '16px', transform: 'rotate(90deg)' }} />}
+                        disabled={!isFactoryCapable}
+                        onClick={handleDivideTrack}
+                    >
+                        Divide
                     </ContextButton>
                 </Box>
             </Box>

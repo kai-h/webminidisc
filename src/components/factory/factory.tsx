@@ -7,7 +7,7 @@ import { makeStyles } from 'tss-react/mui';
 import { ModeFlag, isValidFragment, TitleCell, Fragment, getTitleByTrackNumber, ToC } from 'netmd-tocmanip';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useDispatch, batchActions } from '../../frontend-utils';
-import { exploitDownloadTracks, readToc, writeModifiedTOC } from '../../redux/factory/factory-actions';
+import { exploitDownloadTracks, readToc, writeModifiedTOC, startDivide } from '../../redux/factory/factory-actions';
 import { useShallowEqualSelector } from "../../frontend-utils";
 import { actions as factoryActions } from '../../redux/factory/factory-feature';
 import { FactoryModeEditDialog } from './factory-fragment-mode-edit-dialog';
@@ -15,6 +15,7 @@ import { ExploitCapability } from '../../services/interfaces/netmd';
 import DoneIcon from '@mui/icons-material/Done';
 import CloseIcon from '@mui/icons-material/Close';
 import GetAppIcon from '@mui/icons-material/GetApp';
+import CallSplitIcon from '@mui/icons-material/CallSplit';
 import {
     DisplayableBlock,
     DiscAddressInput,
@@ -29,6 +30,7 @@ import { FactoryModeProgressDialog } from './factory-progress-dialog';
 import { FactoryModeEditOtherValuesDialog } from './factory-edit-other-values-dialog';
 import { FactoryTopMenu } from './factory-topmenu';
 import { FactoryModeBadSectorDialog } from './factory-bad-sector-dialog';
+import { DivideDialog } from '../divide-dialog';
 import { SettingsDialog } from '../settings-dialog';
 import { AppDispatch } from '../../redux/store';
 import { getDeviceNameFromTOCSignature } from '../../utils';
@@ -248,6 +250,13 @@ const Toc = () => {
     const handleDownloadTrack = useCallback(
         (track: number) => {
             dispatch(exploitDownloadTracks([track], false));
+        },
+        [dispatch]
+    );
+
+    const handleDivideTrack = useCallback(
+        (track: number) => {
+            dispatch(startDivide(track));
         },
         [dispatch]
     );
@@ -479,6 +488,17 @@ const Toc = () => {
                                         </IconButton>
                                     </ComponentOrDisabled>
                                 )}
+                                {selectedTab === 0 && selectedTile !== 0 && junctionTables[selectedTab][selectedTile] !== 0 && (
+                                    <ComponentOrDisabled disabled={!exploitCapabilities.includes(ExploitCapability.flushUTOC)}>
+                                        <IconButton
+                                            aria-label="Divide track"
+                                            disabled={!exploitCapabilities.includes(ExploitCapability.flushUTOC) || modified}
+                                            onClick={() => handleDivideTrack(selectedTile - 1)}
+                                        >
+                                            <CallSplitIcon style={{ transform: 'rotate(90deg)' }} />
+                                        </IconButton>
+                                    </ComponentOrDisabled>
+                                )}
                             </div>
                             <LinkSelector value={junctionTables[selectedTab][selectedTile]} setValue={handleUpdateLink} />
                             {junctionTables[selectedTab][selectedTile] !== 0 && (
@@ -625,6 +645,7 @@ const Toc = () => {
             <FactoryModeProgressDialog />
             <FactoryModeBadSectorDialog />
             <FactoryModeEditOtherValuesDialog />
+            <DivideDialog />
             <SettingsDialog />
         </React.Fragment>
     );

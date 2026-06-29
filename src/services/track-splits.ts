@@ -158,8 +158,8 @@ export function parseCueSheet(text: string): ParsedCue {
 export function formatTimecode(seconds: number): string {
     let whole = Math.floor(seconds);
     let ff = Math.round((seconds - whole) * FRAMES_PER_SECOND);
-    if (ff >= Math.ceil(FRAMES_PER_SECOND)) {
-        // rounding pushed us into the next second
+    if (ff >= Math.round(FRAMES_PER_SECOND)) {
+        // rounding reached a full second's worth of frames; carry over
         ff = 0;
         whole += 1;
     }

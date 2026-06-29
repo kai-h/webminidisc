@@ -17,6 +17,7 @@ import { actions as convertDialogActions } from '../redux/convert-dialog-feature
 import { actions as dumpDialogActions } from '../redux/dump-dialog-feature';
 import { actions as appStateActions } from '../redux/app-feature';
 import { actions as contextMenuActions } from '../redux/context-menu-feature';
+import { startDivide } from '../redux/factory/factory-actions';
 
 import { DeviceStatus } from 'netmd-js';
 import { control, openLocalLibrary } from '../redux/actions';
@@ -80,6 +81,7 @@ import { SettingsDialog } from './settings-dialog';
 import { FactoryModeBadSectorDialog } from './factory/factory-bad-sector-dialog';
 import { DiscProtectedDialog } from './disc-protected-dialog';
 import { ContextMenu } from './context-menu';
+import { DivideDialog } from './divide-dialog';
 import { LocalLibraryDialog } from './local-library';
 import { Menu, MenuItem } from '@mui/material';
 import serviceRegistry from '../services/registry';
@@ -409,6 +411,13 @@ export const Main = (props: {}) => {
         [dispatch]
     );
 
+    const handleDivideTrack = useCallback(
+        (event: React.MouseEvent, index: number) => {
+            dispatch(startDivide(index));
+        },
+        [dispatch]
+    );
+
     const handleGroupTracks = useCallback(
         (event: React.MouseEvent) => {
             dispatch(groupTracks(selected));
@@ -491,15 +500,19 @@ export const Main = (props: {}) => {
 
     const [uploadMenuAnchorEl, setUploadMenuAnchorEl] = React.useState<null | HTMLElement>(null);
 
+    const supportsGaplessRecord = minidiscSpec?.specName === 'MD';
+
     const openUploadMenu = useCallback(
         (ev: any) => {
-            if (serviceRegistry.libraryService) {
+            // Always present the menu when there's more than one upload option,
+            // so the gapless single-track helper is discoverable.
+            if (serviceRegistry.libraryService || supportsGaplessRecord) {
                 setUploadMenuAnchorEl(ev.currentTarget);
             } else {
                 open();
             }
         },
-        [open, setUploadMenuAnchorEl]
+        [open, setUploadMenuAnchorEl, supportsGaplessRecord]
     );
 
     const handleOpenLocalLibrary = useCallback(() => {
@@ -507,6 +520,25 @@ export const Main = (props: {}) => {
         setUploadMenuAnchorEl(null);
         dispatch(openLocalLibrary());
     }, [dispatch]);
+
+    const gaplessInputRef = React.useRef<HTMLInputElement>(null);
+    const handleGaplessRecord = useCallback(() => {
+        setUploadMenuAnchorEl(null);
+        gaplessInputRef.current?.click();
+    }, []);
+    const handleGaplessFile = useCallback(
+        (event: React.ChangeEvent<HTMLInputElement>) => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            if (!file) return;
+            // Upload the whole recording as one continuous SP track (the DAO step);
+            // divide it into gapless tracks afterwards via the track context menu.
+            dispatch(convertDialogActions.updateFormatForSpec({ spec: 'MD', codec: [0, 0] }));
+            setUploadedFiles([file]);
+            dispatch(convertDialogActions.setVisible(true));
+        },
+        [dispatch]
+    );
 
     if (vintageMode) {
         const p = {
@@ -838,8 +870,12 @@ export const Main = (props: {}) => {
                 >
                     Upload from this machine
                 </MenuItem>
-                <MenuItem onClick={handleOpenLocalLibrary}>Upload from library</MenuItem>
+                {serviceRegistry.libraryService && <MenuItem onClick={handleOpenLocalLibrary}>Upload from library</MenuItem>}
+                {supportsGaplessRecord && (
+                    <MenuItem onClick={handleGaplessRecord}>Upload as one SP track (gapless)…</MenuItem>
+                )}
             </Menu>
+            <input ref={gaplessInputRef} type="file" accept="audio/*,.wav,.flac,.aiff,.aif" hidden onChange={handleGaplessFile} />
 
             <DiscProtectedDialog />
             <UploadDialog />
@@ -862,7 +898,13 @@ export const Main = (props: {}) => {
             <SettingsDialog />
             <LocalLibraryDialog setUploadedFiles={setUploadedFiles} />
             <PanicDialog />
-            <ContextMenu onTogglePlayPause={handleTogglePlayPauseTrack} onRename={handleRenameTrack} onDelete={handleDeleteTrack} />
+            <ContextMenu
+                onTogglePlayPause={handleTogglePlayPauseTrack}
+                onRename={handleRenameTrack}
+                onDelete={handleDeleteTrack}
+                onDivide={handleDivideTrack}
+            />
+            <DivideDialog />
         </React.Fragment>
     );
 };

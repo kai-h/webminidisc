@@ -478,7 +478,9 @@ class NetMDFactoryMockService implements NetMDFactoryService {
     }
     async finalizeSPUpload(tracks: { index: number; channels: 1 | 2 }[]): Promise<void> {}
     async getExploitCapabilities() {
-        return [ExploitCapability.downloadAtrac];
+        // flushUTOC's flushUTOCCacheToDisc is a no-op here, so the mock can exercise
+        // TOC-edit features (e.g. track division) without hardware.
+        return [ExploitCapability.downloadAtrac, ExploitCapability.flushUTOC];
     }
 
     mutex = new Mutex();
