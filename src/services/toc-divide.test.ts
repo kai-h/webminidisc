@@ -11,6 +11,7 @@ import {
     addressToPhysicalGroup,
     physicalGroupToAddress,
     physicalGroupsToSeconds,
+    secondsToPhysicalGroups,
     codecOfMode,
     framesPerGroup,
     msPerPhysicalGroup,
@@ -159,6 +160,12 @@ check('formatTimecode round-trips ~10:40.33', formatTimecode(parseFlexibleTime('
     const r = parseCueSheet(cue);
     check('parseCueSheet: 3 tracks, 2 boundaries', !r.error && r.trackCount === 3 && r.cumulativeSec.length === 2, r.error ?? '');
     check('parseCueSheet: INDEX01 used, 75fps frames', !!r.cumulativeSec[0] && near(r.cumulativeSec[0], 3 * 60 + 21 + 30 / 75, 1e-9));
+    // CD frame rate (75) must convert THROUGH time to MD sound groups (86.13), not be copied.
+    // CUE 03:21:30 (CD frame 30 = 201.4s) -> round(201.4 * 86.1328) sound groups.
+    // 201.4s * 86.1328 = 17347.1 -> 17347 (NOT 201.4*75, and NOT frame 30 copied across).
+    const sg = secondsToPhysicalGroups(r.cumulativeSec[0], MODES.SP_STEREO);
+    check('CUE CD-frame -> MD sound groups (cross-rate, via time)', sg === 17347, `got ${sg}`);
+    check('same instant displays as MD 3:21.34, not .30', formatTimecode(r.cumulativeSec[0]) === '3:21.34', formatTimecode(r.cumulativeSec[0]));
 }
 
 console.log('\n# title writing: set + reconstruct round-trip');
