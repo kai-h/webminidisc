@@ -11,7 +11,7 @@ import { NetMDFactoryService, ExploitCapability, Capability } from '../../servic
 import { parseTOC, getTitleByTrackNumber, reconstructTOC, updateFlagAllFragmentsOfTrack, ModeFlag, ToC } from 'netmd-tocmanip';
 import { downloadTracks, exportCSV, listContent } from '../actions';
 import { actions as divideDialogActions } from '../divide-dialog-feature';
-import { divideTrackAtPhysicalGroups } from '../../services/toc-divide';
+import { divideTrackAtPhysicalGroups, applyDivisionTitles, DivisionTitles } from '../../services/toc-divide';
 import JSZip from 'jszip';
 import { AtracRecoveryConfig } from 'netmd-exploits';
 
@@ -95,12 +95,13 @@ export function startDivide(trackIndex: number) {
 
 // Apply a track division to the freshly-read TOC, then write + flush to disc and
 // refresh the listing. trackNumber is 1-based (TOC track number).
-export function performDivide(trackNumber: number, offsetsGroups: number[]) {
+export function performDivide(trackNumber: number, offsetsGroups: number[], titles?: DivisionTitles) {
     return async function (dispatch: AppDispatch, getState: () => RootState) {
         dispatch(appStateActions.setLoading(true));
         try {
             const toc: ToC = JSON.parse(JSON.stringify(getState().factory.toc));
             divideTrackAtPhysicalGroups(toc, trackNumber, offsetsGroups);
+            if (titles) applyDivisionTitles(toc, trackNumber, offsetsGroups.length + 1, titles);
             const sectors = reconstructTOC(toc, false);
             for (let i = 0; i < 4; i++) {
                 await serviceRegistry.netmdFactoryService!.writeUTOCSector(i, sectors[i]!);

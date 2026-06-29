@@ -1,4 +1,5 @@
 import { ToC, DiscAddress, ModeFlag } from 'netmd-tocmanip';
+import { sanitizeHalfWidthTitle } from 'netmd-js/dist/utils';
 
 /**
  * Frame-accurate track division by direct U-TOC manipulation.
@@ -172,6 +173,7 @@ export interface PiecePlan {
     start: DiscAddress;
     end: DiscAddress;
     durationSec: number;
+    title?: string;
 }
 
 export interface DivisionPlan {
@@ -191,6 +193,10 @@ export interface PlanOptions {
     valuesSec: number[];
     kind: SplitInputKind;
     method: DivideMethod;
+    /** Optional per-piece titles (in order) to preview and budget-check. */
+    titles?: (string | undefined)[];
+    /** Optional disc title to preview and budget-check. */
+    discTitle?: string;
 }
 
 /**
@@ -300,9 +306,117 @@ export function planDivision(toc: ToC, trackNumber: number, opts: PlanOptions): 
             start: physicalGroupToAddress(startGroup),
             end: physicalGroupToAddress(endGroup),
             durationSec: physicalGroupsToSeconds(endGroup - startGroup + 1, mode),
+            title: opts.titles?.[i],
         });
         cursor = endGroup + 1;
     }
 
+    // Title-space budget (conservative: doesn't credit cells freed by re-titling).
+    if (opts.discTitle || opts.titles?.some(Boolean)) {
+        let cellsNeeded = opts.discTitle ? titleCellCount(opts.discTitle) : 0;
+        for (const piece of pieces) if (piece.title) cellsNeeded += titleCellCount(piece.title);
+        const freeCells = countFreeTitleCells(toc);
+        if (cellsNeeded > freeCells) {
+            warnings.push(`Titles need ${cellsNeeded} title cells but only ${freeCells} are free; some titles may not fit.`);
+        }
+    }
+
     return { codec, trackStartGroup, trackEndGroup, lengthGroups, trackDurationSec, offsetsGroups, pieces, warnings };
+}
+
+// ---- title writing (half-width) -------------------------------------------
+// Half-width titles are stored as a linked list of 7-byte cells (TitleCell),
+// indexed by titleMap[trackNumber] (track 0 = disc title). netmd-tocmanip reads
+// them as ASCII/UTF-8, so we write byte-per-char (ASCII), mapping the half-width
+// katakana block where it appears; everything else is sanitised away first.
+
+const TITLE_CELL_BYTES = 7;
+
+function allocTitleCell(toc: ToC): number {
+    const slot = toc.nextFreeTitleSlot;
+    if (!slot) throw new Error('U-TOC has no free title cells left');
+    toc.nextFreeTitleSlot = toc.titleCellList[slot].link;
+    return slot;
+}
+
+function freeTitleChain(toc: ToC, head: number): void {
+    let cell = head;
+    while (cell !== 0) {
+        const next = toc.titleCellList[cell].link;
+        toc.titleCellList[cell] = { title: new Array(TITLE_CELL_BYTES).fill(0), link: toc.nextFreeTitleSlot };
+        toc.nextFreeTitleSlot = cell;
+        cell = next;
+    }
+}
+
+/** Count available half-width title cells without consuming any. */
+export function countFreeTitleCells(toc: ToC): number {
+    let slot = toc.nextFreeTitleSlot;
+    let n = 0;
+    while (slot !== 0 && n < 256) {
+        n++;
+        slot = toc.titleCellList[slot].link;
+    }
+    return n;
+}
+
+function titleToBytes(title: string): number[] {
+    const out: number[] = [];
+    for (const ch of title) {
+        const code = ch.charCodeAt(0);
+        if (code <= 0x7f) out.push(code);
+        else if (code >= 0xff61 && code <= 0xff9f) out.push(code - 0xfec0); // half-width katakana -> 0xA1..0xDF
+        else out.push(0x3f); // '?'
+    }
+    return out;
+}
+
+/** Number of title cells a (sanitised) title will occupy. */
+export function titleCellCount(title: string): number {
+    const len = titleToBytes(sanitizeHalfWidthTitle(title)).length;
+    return Math.ceil(len / TITLE_CELL_BYTES);
+}
+
+/**
+ * Set the half-width title for a track number (1-based; 0 = disc title). Frees the
+ * track's existing cells, then allocates and links new ones. MUTATES `toc`.
+ */
+export function setTitleInToc(toc: ToC, trackNumber: number, rawTitle: string): void {
+    freeTitleChain(toc, toc.titleMap[trackNumber]);
+    toc.titleMap[trackNumber] = 0;
+
+    const bytes = titleToBytes(sanitizeHalfWidthTitle(rawTitle ?? ''));
+    if (bytes.length === 0) return; // empty title -> no cells
+
+    const cellsNeeded = Math.ceil(bytes.length / TITLE_CELL_BYTES);
+    if (cellsNeeded > countFreeTitleCells(toc)) throw new Error('Not enough free U-TOC title cells for this title');
+
+    let head = 0;
+    let prev = 0;
+    for (let i = 0; i < bytes.length; i += TITLE_CELL_BYTES) {
+        const chunk = bytes.slice(i, i + TITLE_CELL_BYTES);
+        while (chunk.length < TITLE_CELL_BYTES) chunk.push(0);
+        const slot = allocTitleCell(toc);
+        toc.titleCellList[slot] = { title: chunk, link: 0 };
+        if (prev === 0) head = slot;
+        else toc.titleCellList[prev].link = slot;
+        prev = slot;
+    }
+    toc.titleMap[trackNumber] = head;
+}
+
+export interface DivisionTitles {
+    discTitle?: string;
+    /** One per resulting piece, in order; undefined/'' leaves that piece untitled. */
+    trackTitles?: (string | undefined)[];
+}
+
+/** Apply disc + per-piece titles after a divide. firstTrackNumber = the divided track's number. */
+export function applyDivisionTitles(toc: ToC, firstTrackNumber: number, pieceCount: number, titles: DivisionTitles): void {
+    if (titles.discTitle !== undefined) setTitleInToc(toc, 0, titles.discTitle);
+    const list = titles.trackTitles ?? [];
+    for (let i = 0; i < pieceCount; i++) {
+        const t = list[i];
+        if (t !== undefined && t !== '') setTitleInToc(toc, firstTrackNumber + i, t);
+    }
 }

@@ -14,6 +14,8 @@ export interface DivideDialogState {
     cueFileName: string;
     kind: SplitInputKind;
     method: DivideMethod;
+    /** When a CUE is loaded, also write disc + track titles from its metadata. */
+    applyTitles: boolean;
 }
 
 const initialState: DivideDialogState = {
@@ -25,6 +27,7 @@ const initialState: DivideDialogState = {
     cueFileName: '',
     kind: 'lengths',
     method: 'absolute',
+    applyTitles: true,
 };
 
 const slice = createSlice({
@@ -52,6 +55,9 @@ const slice = createSlice({
         },
         setMethod: (state, action: PayloadAction<DivideMethod>) => {
             state.method = action.payload;
+        },
+        setApplyTitles: (state, action: PayloadAction<boolean>) => {
+            state.applyTitles = action.payload;
         },
         reset: () => initialState,
     },

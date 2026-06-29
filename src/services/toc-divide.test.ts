@@ -6,7 +6,7 @@
 // itself a 10-track DAO recording (all boundaries exactly 1 sound group apart).
 import * as fs from 'fs';
 import * as path from 'path';
-import { parseTOC, reconstructTOC, ToC, DiscAddress } from 'netmd-tocmanip';
+import { parseTOC, reconstructTOC, getTitleByTrackNumber, ToC, DiscAddress } from 'netmd-tocmanip';
 import {
     addressToPhysicalGroup,
     physicalGroupToAddress,
@@ -16,9 +16,13 @@ import {
     msPerPhysicalGroup,
     divideTrackAtPhysicalGroups,
     planDivision,
+    setTitleInToc,
+    applyDivisionTitles,
+    countFreeTitleCells,
+    titleCellCount,
     GROUPS_PER_CLUSTER,
 } from './toc-divide';
-import { parseFlexibleTime, parsePastedTimes, parseCueSheet, formatTimecode } from './track-splits';
+import { parseFlexibleTime, parsePastedTimes, parseCueSheet, cueTitles, formatTimecode } from './track-splits';
 
 const mockSrc = fs.readFileSync(path.resolve('src/services/interfaces/netmd-mock.ts'), 'utf8');
 const b64s = [...mockSrc.matchAll(/Buffer\.from\(`([A-Za-z0-9+/=]+)`,\s*'base64'\)/g)].map((m) => m[1]);
@@ -155,6 +159,75 @@ check('formatTimecode round-trips ~10:40.33', formatTimecode(parseFlexibleTime('
     const r = parseCueSheet(cue);
     check('parseCueSheet: 3 tracks, 2 boundaries', !r.error && r.trackCount === 3 && r.cumulativeSec.length === 2, r.error ?? '');
     check('parseCueSheet: INDEX01 used, 75fps frames', !!r.cumulativeSec[0] && near(r.cumulativeSec[0], 3 * 60 + 21 + 30 / 75, 1e-9));
+}
+
+console.log('\n# title writing: set + reconstruct round-trip');
+{
+    const toc = fresh();
+    check('titleCellCount(11 chars) = 2', titleCellCount('HELLO WORLD') === 2);
+    setTitleInToc(toc, 1, 'HELLO WORLD'); // 11 chars -> 2 cells
+    const re = parseTOC(...(reconstructTOC(toc, false) as Uint8Array[]));
+    check('track 1 title round-trips', getTitleByTrackNumber(re, 1) === 'HELLO WORLD', `got "${getTitleByTrackNumber(re, 1)}"`);
+
+    // disc title (track 0 is untitled in the mock) — clean consumption check
+    const freeBefore = countFreeTitleCells(toc);
+    setTitleInToc(toc, 0, 'MY ALBUM'); // 8 chars -> 2 cells
+    check('disc title consumed 2 cells', countFreeTitleCells(toc) === freeBefore - 2, `${freeBefore} -> ${countFreeTitleCells(toc)}`);
+    const re2 = parseTOC(...(reconstructTOC(toc, false) as Uint8Array[]));
+    check('disc title round-trips', getTitleByTrackNumber(re2, 0) === 'MY ALBUM', `got "${getTitleByTrackNumber(re2, 0)}"`);
+
+    // re-titling frees old cells (no leak)
+    const before = countFreeTitleCells(toc);
+    setTitleInToc(toc, 1, 'HELLO WORLD'); // same length -> net zero
+    check('re-titling reuses cells (no leak)', countFreeTitleCells(toc) === before);
+
+    // clearing a title returns cells
+    const beforeClear = countFreeTitleCells(toc);
+    setTitleInToc(toc, 1, '');
+    check('clearing title frees its cells', countFreeTitleCells(toc) === beforeClear + 2);
+}
+
+console.log('\n# divide + apply titles together');
+{
+    const toc = fresh();
+    const f0 = toc.trackFragmentList[toc.trackMap[1]];
+    const lenPG = addressToPhysicalGroup(f0.end) - addressToPhysicalGroup(f0.start) + 1;
+    divideTrackAtPhysicalGroups(toc, 1, [Math.floor(lenPG / 3), Math.floor((2 * lenPG) / 3)]);
+    applyDivisionTitles(toc, 1, 3, { discTitle: 'GAPLESS DISC', trackTitles: ['INTRO', 'MIDDLE', undefined] });
+    const re = parseTOC(...(reconstructTOC(toc, false) as Uint8Array[]));
+    check('disc titled', getTitleByTrackNumber(re, 0) === 'GAPLESS DISC');
+    check('piece 1 titled', getTitleByTrackNumber(re, 1) === 'INTRO');
+    check('piece 2 titled', getTitleByTrackNumber(re, 2) === 'MIDDLE');
+    check('piece 3 left untitled', getTitleByTrackNumber(re, 3) === '');
+    // original track 2's title shifted to track 4 intact
+    check('old track 2 title preserved at track 4', getTitleByTrackNumber(re, 4) === getTitleByTrackNumber(fresh(), 2));
+}
+
+console.log('\n# CUE metadata parsing + title formatting');
+{
+    const cue = [
+        'PERFORMER "The Band"',
+        'TITLE "Live Album"',
+        'FILE "x.wav" WAVE',
+        '  TRACK 01 AUDIO',
+        '    TITLE "Opener"',
+        '    INDEX 01 00:00:00',
+        '  TRACK 02 AUDIO',
+        '    TITLE "Guest Song"',
+        '    PERFORMER "Guest Artist"',
+        '    INDEX 01 03:21:30',
+        '  TRACK 03 AUDIO',
+        '    TITLE "Closer"',
+        '    INDEX 01 07:00:00',
+    ].join('\n');
+    const parsed = parseCueSheet(cue);
+    check('cue: disc title/performer', parsed.discTitle === 'Live Album' && parsed.discPerformer === 'The Band', parsed.error ?? '');
+    check('cue: 3 tracks, 2 boundaries', parsed.trackCount === 3 && parsed.cumulativeSec.length === 2);
+    check('cue: per-track title parsed', parsed.tracks[0].title === 'Opener' && parsed.tracks[2].title === 'Closer');
+    const ct = cueTitles(parsed);
+    check('disc title = "Performer - Title"', ct.discTitle === 'The Band - Live Album', ct.discTitle);
+    check('plain track keeps just title', ct.trackTitles[0] === 'Opener');
+    check('compilation track gets "Artist - Title"', ct.trackTitles[1] === 'Guest Artist - Guest Song', ct.trackTitles[1]);
 }
 
 console.log(`\n==== ${pass} passed, ${fail} failed ====`);

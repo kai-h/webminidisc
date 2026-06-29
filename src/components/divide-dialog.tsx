@@ -5,7 +5,7 @@ import { performDivide, downloadToc } from '../redux/factory/factory-actions';
 import { AppDispatch } from '../redux/store';
 import { ExploitCapability } from '../services/interfaces/netmd';
 import { planDivision, countFreeFragmentSlots, DivisionPlan } from '../services/toc-divide';
-import { parsePastedTimes, parseCueSheet, formatTimecode, formatDuration } from '../services/track-splits';
+import { parsePastedTimes, parseCueSheet, cueTitles, formatTimecode, formatDuration } from '../services/track-splits';
 import { getSortedTracks } from '../utils';
 
 import { makeStyles } from 'tss-react/mui';
@@ -22,6 +22,8 @@ import Tab from '@mui/material/Tab';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Alert from '@mui/material/Alert';
+import Checkbox from '@mui/material/Checkbox';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import Tooltip from '@mui/material/Tooltip';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -52,13 +54,15 @@ interface PlanResult {
     plan: DivisionPlan | null;
     error: string | null;
     empty: boolean;
+    discTitle?: string;
+    hasCueTitles?: boolean;
 }
 
 export const DivideDialog = () => {
     const dispatch = useDispatch() as AppDispatch;
     const { classes } = useStyles();
 
-    const { visible, trackIndex, source, pasteText, cueText, cueFileName, kind, method } = useShallowEqualSelector(
+    const { visible, trackIndex, source, pasteText, cueText, cueFileName, kind, method, applyTitles } = useShallowEqualSelector(
         (state) => state.divideDialog
     );
     const toc = useShallowEqualSelector((state) => state.factory.toc);
@@ -78,23 +82,32 @@ export const DivideDialog = () => {
         if (!text.trim()) return { plan: null, error: null, empty: true };
         let valuesSec: number[];
         let kindUsed = kind;
+        let titles: (string | undefined)[] | undefined;
+        let discTitle: string | undefined;
+        let hasCueTitles = false;
         if (source === 'cue') {
             const parsed = parseCueSheet(cueText);
             if (parsed.error) return { plan: null, error: parsed.error, empty: false };
             valuesSec = parsed.cumulativeSec;
             kindUsed = 'cumulative';
+            const ct = cueTitles(parsed);
+            hasCueTitles = !!ct.discTitle || ct.trackTitles.some(Boolean);
+            if (applyTitles) {
+                titles = ct.trackTitles;
+                discTitle = ct.discTitle || undefined;
+            }
         } else {
             const parsed = parsePastedTimes(pasteText);
             if (parsed.error) return { plan: null, error: parsed.error, empty: false };
             valuesSec = parsed.values;
         }
         try {
-            const plan = planDivision(toc, trackNumber, { valuesSec, kind: kindUsed, method });
-            return { plan, error: null, empty: false };
+            const plan = planDivision(toc, trackNumber, { valuesSec, kind: kindUsed, method, titles, discTitle });
+            return { plan, error: null, empty: false, discTitle, hasCueTitles };
         } catch (e) {
-            return { plan: null, error: (e as Error).message, empty: false };
+            return { plan: null, error: (e as Error).message, empty: false, hasCueTitles };
         }
-    }, [toc, trackNumber, source, pasteText, cueText, kind, method]);
+    }, [toc, trackNumber, source, pasteText, cueText, kind, method, applyTitles]);
 
     const plan = result.plan;
     const freeSlots = toc ? countFreeFragmentSlots(toc) : 0;
@@ -118,8 +131,12 @@ export const DivideDialog = () => {
             `This edits the disc's table of contents directly. It does not move audio, but a bad write can corrupt the disc. ` +
             `Consider backing up the TOC first.`;
         if (!window.confirm(msg)) return;
-        dispatch(performDivide(trackNumber, plan.offsetsGroups));
-    }, [dispatch, plan, trackNumber, track]);
+        const titles =
+            plan.pieces.some((p) => p.title) || result.discTitle
+                ? { discTitle: result.discTitle, trackTitles: plan.pieces.map((p) => p.title) }
+                : undefined;
+        dispatch(performDivide(trackNumber, plan.offsetsGroups, titles));
+    }, [dispatch, plan, trackNumber, track, result.discTitle]);
 
     const handleBackup = useCallback(() => dispatch(downloadToc()), [dispatch]);
 
@@ -186,6 +203,23 @@ export const DivideDialog = () => {
                                 <Typography className={classes.hint} variant="caption" component="p">
                                     Uses each track's INDEX 01 as a boundary (CD 75 fps frames).
                                 </Typography>
+                                {result.hasCueTitles && (
+                                    <FormControlLabel
+                                        control={
+                                            <Checkbox
+                                                size="small"
+                                                checked={applyTitles}
+                                                onChange={(e) => dispatch(divideDialogActions.setApplyTitles(e.target.checked))}
+                                            />
+                                        }
+                                        label="Set disc + track titles from CUE"
+                                    />
+                                )}
+                                {applyTitles && result.discTitle && (
+                                    <Typography variant="caption" component="p" className={classes.hint}>
+                                        Disc title → {result.discTitle}
+                                    </Typography>
+                                )}
                             </Box>
                         )}
 
@@ -246,6 +280,7 @@ export const DivideDialog = () => {
                                             <TableCell className={classes.cell}>#</TableCell>
                                             <TableCell className={classes.cell}>Start</TableCell>
                                             <TableCell className={classes.cell}>Duration</TableCell>
+                                            {plan.pieces.some((p) => p.title) && <TableCell className={classes.cell}>Title</TableCell>}
                                             <TableCell className={classes.cell}>Disc addr</TableCell>
                                         </TableRow>
                                     </TableHead>
@@ -258,6 +293,9 @@ export const DivideDialog = () => {
                                                         <TableCell className={classes.cell}>{trackNumber + i}</TableCell>
                                                         <TableCell className={classes.cell}>{formatTimecode(startSec)}</TableCell>
                                                         <TableCell className={classes.cell}>{formatTimecode(p.durationSec)}</TableCell>
+                                                        {plan.pieces.some((pp) => pp.title) && (
+                                                            <TableCell className={classes.cell}>{p.title ?? ''}</TableCell>
+                                                        )}
                                                         <TableCell className={`${classes.cell} ${classes.addr}`}>
                                                             {fmtAddr(p.start)}
                                                         </TableCell>
